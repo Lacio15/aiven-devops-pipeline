@@ -16,9 +16,9 @@ variable "cloud_name" {
 }
 
 variable "pg_plan" {
-  description = "Plano do serviço PostgreSQL (free tier disponível em algumas contas: 'hobbyist')"
+  description = "Plano gratuito do PostgreSQL Aiven"
   type        = string
-  default     = "hobbyist"
+  default     = "free"
 }
 
 variable "service_name" {
