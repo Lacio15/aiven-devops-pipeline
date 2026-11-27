@@ -10,9 +10,9 @@ variable "aiven_project" {
 }
 
 variable "cloud_name" {
-  description = "Região/nuvem da Aiven, ex: google-southamerica-east1, aws-sa-east-1"
+  description = "Região disponível para PostgreSQL Free"
   type        = string
-  default     = "google-southamerica-east1"
+  default     = "aws-us-east-1"
 }
 
 variable "pg_plan" {
