@@ -1,6 +1,5 @@
-name: Infra - Provisionar Aiven (Terraform)
+name: Infra - Validar Aiven (Terraform)
 
-# Roda só quando algo em /terraform muda, ou manualmente pelo botão "Run workflow"
 on:
   workflow_dispatch:
 
@@ -10,11 +9,13 @@ env:
 
 jobs:
   terraform:
-    name: Terraform plan/apply
+    name: Validar infraestrutura
     runs-on: ubuntu-latest
+
     defaults:
       run:
         working-directory: terraform
+
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -24,19 +25,14 @@ jobs:
         with:
           terraform_version: "1.9.5"
 
+      - name: Terraform Format
+        run: terraform fmt -check -recursive
+
       - name: Terraform Init
-        run: terraform init
+        run: terraform init -input=false
 
       - name: Terraform Validate
         run: terraform validate
 
       - name: Terraform Plan
-        run: terraform plan -out=tfplan
-
-      - name: Terraform Apply
-        if: github.ref == 'refs/heads/main'
-        run: terraform apply -auto-approve tfplan
-
-      - name: Exportar URI de conexão (para inspeção manual, se necessário)
-        if: github.ref == 'refs/heads/main'
-        run: terraform output -raw pg_host
+        run: terraform plan -input=false -no-color
