@@ -2,10 +2,6 @@ name: Infra - Provisionar Aiven (Terraform)
 
 # Roda só quando algo em /terraform muda, ou manualmente pelo botão "Run workflow"
 on:
-  push:
-    branches: [main]
-    paths:
-      - "terraform/**"
   workflow_dispatch:
 
 env:
