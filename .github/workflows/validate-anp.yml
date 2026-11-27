@@ -1,0 +1,36 @@
+
+name: Validar integração ANP
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  validate-anp:
+    name: Baixar e validar dados ANP
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    defaults:
+      run:
+        working-directory: app
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Configurar Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Instalar dependência HTTP
+        run: pip install requests
+
+      - name: Verificar sintaxe
+        run: python -m py_compile anp_client.py
+
+      - name: Baixar e validar CSVs da ANP
+        run: python anp_client.py
