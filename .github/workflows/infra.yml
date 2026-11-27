@@ -31,6 +31,45 @@ jobs:
       - name: Terraform Init
         run: terraform init -input=false
 
+      - name: Consultar regiões disponíveis para PostgreSQL Free
+        env:
+          AIVEN_API_TOKEN: ${{ secrets.AIVEN_API_TOKEN }}
+          AIVEN_PROJECT: ${{ secrets.AIVEN_PROJECT }}
+        run: |
+          curl --fail-with-body --silent --show-error \
+            -H "Authorization: aivenv1 ${AIVEN_API_TOKEN}" \
+            "https://api.aiven.io/v1/project/${AIVEN_PROJECT}/service-types/pg/plans" \
+            --output /tmp/pg-plans.json
+
+          python - <<'PY'
+          import json
+          from pathlib import Path
+
+          data = json.loads(
+              Path("/tmp/pg-plans.json").read_text()
+          )
+
+          plans = data.get("service_plans", [])
+
+          free = [
+              p for p in plans
+              if p.get("service_plan") == "free-1-1gb"
+          ]
+
+          if not free:
+              print("Plano free-1-1gb não encontrado.")
+              print(
+                  "Planos disponíveis:",
+                  [p.get("service_plan") for p in plans]
+              )
+          else:
+              for plan in free:
+                  print(json.dumps({
+                      "service_plan": plan.get("service_plan"),
+                      "regions": plan.get("regions")
+                  }, indent=2))
+          PY
+
       - name: Terraform Validate
         run: terraform validate
 
