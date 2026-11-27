@@ -1,4 +1,3 @@
-
 name: Validar integração ANP
 
 on:
@@ -11,7 +10,7 @@ jobs:
   validate-anp:
     name: Baixar e validar dados ANP
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 15
 
     defaults:
       run:
@@ -32,5 +31,77 @@ jobs:
       - name: Verificar sintaxe
         run: python -m py_compile anp_client.py
 
-      - name: Baixar e validar CSVs da ANP
-        run: python anp_client.py
+      - name: Baixar CSVs da ANP com curl
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          BASE_URL="https://www.gov.br/anp/pt-br/centrais-de-conteudo/dados-abertos/arquivos/shpc/qus"
+
+          curl --fail --location --silent --show-error --http1.1 \
+            --retry 5 \
+            --retry-all-errors \
+            --retry-delay 5 \
+            --connect-timeout 30 \
+            --max-time 180 \
+            --user-agent "Mozilla/5.0" \
+            --output /tmp/diesel-gnv.csv \
+            "${BASE_URL}/ultimas-4-semanas-diesel-gnv.csv"
+
+          curl --fail --location --silent --show-error --http1.1 \
+            --retry 5 \
+            --retry-all-errors \
+            --retry-delay 5 \
+            --connect-timeout 30 \
+            --max-time 180 \
+            --user-agent "Mozilla/5.0" \
+            --output /tmp/gasolina-etanol.csv \
+            "${BASE_URL}/ultimas-4-semanas-gasolina-etanol.csv"
+
+          echo "Downloads concluídos:"
+          wc -c /tmp/diesel-gnv.csv /tmp/gasolina-etanol.csv
+
+      - name: Validar CSVs com Python
+        run: |
+          python - <<'PY'
+          from pathlib import Path
+          from anp_client import parse_csv, validate_prices
+
+          files = {
+              "Diesel e GNV": "/tmp/diesel-gnv.csv",
+              "Gasolina e Etanol": "/tmp/gasolina-etanol.csv",
+          }
+
+          all_records = []
+
+          for name, filename in files.items():
+              content = Path(filename).read_text(
+                  encoding="utf-8-sig"
+              )
+
+              records = parse_csv(content)
+
+              if not records:
+                  raise RuntimeError(
+                      f"Nenhum registro válido em {name}"
+                  )
+
+              print(f"{name}: {len(records)} registros válidos")
+              all_records.extend(records)
+
+          summary = validate_prices(all_records)
+
+          print("\n========== VALIDAÇÃO ANP ==========")
+          print(f"Total: {summary['total_records']}")
+          print(f"Estados: {summary['states']}")
+          print(f"Municípios: {summary['cities']}")
+          print(f"Primeira coleta: {summary['first_date']}")
+          print(f"Última coleta: {summary['last_date']}")
+
+          print("\nCombustíveis:")
+
+          for product, total in summary["products"].items():
+              print(f"{product}: {total}")
+
+          print("\nValidação concluída!")
+          PY
