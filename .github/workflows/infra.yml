@@ -30,6 +30,32 @@ jobs:
 
       - name: Terraform Init
         run: terraform init -input=false
+        
+      - name: Consultar nuvens disponíveis no projeto
+        env:
+          AIVEN_API_TOKEN: ${{ secrets.AIVEN_API_TOKEN }}
+          AIVEN_PROJECT: ${{ secrets.AIVEN_PROJECT }}
+        run: |
+          curl --fail-with-body --silent --show-error \
+            -H "Authorization: aivenv1 ${AIVEN_API_TOKEN}" \
+            "https://api.aiven.io/v1/project/${AIVEN_PROJECT}/clouds?sort_by_proximity=true" \
+            -o /tmp/clouds.json
+
+          python - <<'PY'
+          import json
+
+          with open("/tmp/clouds.json") as f:
+              data = json.load(f)
+
+          for cloud in data.get("clouds", []):
+              print(
+                  cloud.get("cloud_name"),
+                  "|",
+                  cloud.get("provider"),
+                  "|",
+                  cloud.get("cloud_description")
+              )
+          PY
 
       - name: Consultar regiões disponíveis para PostgreSQL Free
         env:
