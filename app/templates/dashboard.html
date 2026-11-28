@@ -1,88 +1,432 @@
+
 <!DOCTYPE html>
 <html lang="pt-BR">
 <head>
-  <meta charset="UTF-8">
-  <title>Dashboard — Indicadores Econômicos (Dados Abertos BCB)</title>
-  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
-  <script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.0/chart.umd.min.js"></script>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="description" content="Monitor de preços de combustíveis no Brasil com dados abertos da ANP.">
+
+    <title>Monitor de Combustíveis | Brasil</title>
+
+    <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.0/chart.umd.min.js"></script>
 </head>
+
 <body>
-  <header>
-    <h1>📈 Indicadores Econômicos do Brasil</h1>
-    <p class="subtitle">
-      Dados abertos do Banco Central (SGS) · cache renovado a cada {{ data.cache_hours }}h ·
-      persistidos em PostgreSQL gerenciado pela Aiven.io
-    </p>
-  </header>
 
-  <section class="cards">
-    {% for ind in data.indicators %}
-    <div class="card">
-      <span class="label">{{ ind.name }}</span>
-      <span class="value">
-        {{ ind.latest_value if ind.latest_value is not none else "—" }}
-        <span class="unit">{{ ind.unit }}</span>
-      </span>
-      <span class="meta">
-        {% if ind.latest_date %}ref. {{ ind.latest_date }}{% else %}sem dados ainda{% endif %}
-        {% if ind.delta is not none %}
-          · <span class="{{ 'up' if ind.delta > 0 else ('down' if ind.delta < 0 else '') }}">
-            {{ "%+.2f"|format(ind.delta) }}
-          </span>
+    <div class="page-container">
+
+        <!-- CABEÇALHO -->
+        <header class="header">
+            <div class="brand">
+                <div class="brand-icon">M</div>
+                <div>
+                    <h1>Monitor de Combustíveis</h1>
+                    <p class="subtitle">Preços de revenda · Brasil</p>
+                </div>
+            </div>
+
+            <div class="source-badge">
+                <span class="status-dot"></span>
+                Dados abertos ANP
+            </div>
+        </header>
+
+        <!-- INTRODUÇÃO -->
+        <section class="intro">
+            <div>
+                <span class="eyebrow">OBSERVATÓRIO DE PREÇOS</span>
+                <h2>Acompanhe os preços dos combustíveis</h2>
+                <p>
+                    Consulte, compare e acompanhe os preços de revenda
+                    por combustível, estado e município.
+                </p>
+            </div>
+
+            <div class="dataset-info">
+                <span>Registros armazenados</span>
+                <strong>{{ "{:,}".format(data.total_records).replace(",", ".") }}</strong>
+                <small>Observações da ANP</small>
+            </div>
+        </section>
+
+        <!-- FILTROS -->
+        <section class="filter-panel">
+            <div class="section-heading">
+                <div>
+                    <span class="eyebrow">PERSONALIZE A CONSULTA</span>
+                    <h3>Filtros de pesquisa</h3>
+                </div>
+            </div>
+
+            <form method="GET" action="{{ url_for('dashboard') }}" class="filter-form">
+
+                <div class="form-group">
+                    <label for="product">Combustível</label>
+                    <select name="product" id="product">
+                        {% for product in data.filters.products %}
+                        <option value="{{ product }}"
+                            {% if product == data.filters.product %}selected{% endif %}>
+                            {{ product }}
+                        </option>
+                        {% endfor %}
+                    </select>
+                </div>
+
+                <div class="form-group">
+                    <label for="state">Estado</label>
+                    <select name="state" id="state">
+                        <option value="">Todos os estados</option>
+                        {% for state in data.filters.states %}
+                        <option value="{{ state }}"
+                            {% if state == data.filters.state %}selected{% endif %}>
+                            {{ state }}
+                        </option>
+                        {% endfor %}
+                    </select>
+                </div>
+
+                <div class="form-group">
+                    <label for="city">Município</label>
+                    <select name="city" id="city">
+                        <option value="">Todos os municípios</option>
+                        {% for city in data.filters.cities %}
+                        <option value="{{ city }}"
+                            {% if city == data.filters.city %}selected{% endif %}>
+                            {{ city }}
+                        </option>
+                        {% endfor %}
+                    </select>
+                </div>
+
+                <button type="submit" class="filter-button">
+                    Aplicar filtros
+                </button>
+
+                <a href="{{ url_for('dashboard') }}" class="reset-button">
+                    Limpar
+                </a>
+
+            </form>
+        </section>
+
+        <!-- INDICADORES -->
+        {% if data.summary %}
+
+        <section class="metrics-section">
+
+            <div class="section-heading">
+                <div>
+                    <span class="eyebrow">RESUMO DA CONSULTA</span>
+                    <h3>{{ data.summary.product }}</h3>
+                </div>
+
+                <span class="date-badge">
+                    Pesquisa mais recente:
+                    {{ data.summary.collection_date.split('-') | reverse | join('/') }}
+                </span>
+            </div>
+
+            <div class="metrics-grid">
+
+                <article class="metric-card primary-card">
+                    <span class="metric-label">Preço médio</span>
+                    <strong class="metric-value js-money"
+                        data-value="{{ data.summary.average_price }}">
+                        --
+                    </strong>
+                    <span class="metric-description">
+                        {{ data.summary.unit }}
+                    </span>
+                </article>
+
+                <article class="metric-card">
+                    <span class="metric-label">Menor preço</span>
+                    <strong class="metric-value js-money"
+                        data-value="{{ data.summary.minimum_price }}">
+                        --
+                    </strong>
+                    <span class="metric-description">
+                        Valor mínimo pesquisado
+                    </span>
+                </article>
+
+                <article class="metric-card">
+                    <span class="metric-label">Maior preço</span>
+                    <strong class="metric-value js-money"
+                        data-value="{{ data.summary.maximum_price }}">
+                        --
+                    </strong>
+                    <span class="metric-description">
+                        Valor máximo pesquisado
+                    </span>
+                </article>
+
+                <article class="metric-card">
+                    <span class="metric-label">Postos pesquisados</span>
+                    <strong class="metric-value">
+                        {{ "{:,}".format(data.summary.stations).replace(",", ".") }}
+                    </strong>
+                    <span class="metric-description">
+                        Revendas identificadas
+                    </span>
+                </article>
+
+            </div>
+
+        </section>
+
+        <!-- GRÁFICO -->
+        <section class="content-panel chart-panel">
+
+            <div class="panel-heading">
+                <div>
+                    <span class="eyebrow">COMPORTAMENTO DOS PREÇOS</span>
+                    <h3>Evolução histórica</h3>
+                    <p>Média dos preços por data de coleta.</p>
+                </div>
+            </div>
+
+            {% if data.history %}
+            <div class="chart-wrapper">
+                <canvas id="priceChart"></canvas>
+            </div>
+            {% else %}
+            <div class="empty-state">
+                Não existem dados históricos para os filtros selecionados.
+            </div>
+            {% endif %}
+
+        </section>
+
+        <!-- RANKING -->
+        <section class="content-panel">
+
+            <div class="panel-heading">
+                <div>
+                    <span class="eyebrow">OPORTUNIDADES DE ECONOMIA</span>
+                    <h3>Menores preços encontrados</h3>
+                    <p>
+                        Menores valores da pesquisa mais recente
+                        para o combustível selecionado.
+                    </p>
+                </div>
+            </div>
+
+            {% if data.lowest_prices %}
+
+            <div class="table-responsive">
+                <table>
+                    <thead>
+                        <tr>
+                            <th>Posto / Revenda</th>
+                            <th>Município</th>
+                            <th>Estado</th>
+                            <th>Bandeira</th>
+                            <th>Preço</th>
+                            <th>Coleta</th>
+                        </tr>
+                    </thead>
+
+                    <tbody>
+                        {% for item in data.lowest_prices %}
+                        <tr>
+                            <td class="station-name">
+                                {{ item.station }}
+                            </td>
+                            <td>{{ item.city }}</td>
+                            <td>
+                                <span class="uf-badge">{{ item.state }}</span>
+                            </td>
+                            <td>{{ item.brand }}</td>
+                            <td class="table-price js-money"
+                                data-value="{{ item.price }}">
+                                --
+                            </td>
+                            <td>
+                                {{ item.date.split('-') | reverse | join('/') }}
+                            </td>
+                        </tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+
+            {% else %}
+
+            <div class="empty-state">
+                Nenhuma revenda encontrada para esta consulta.
+            </div>
+
+            {% endif %}
+
+        </section>
+
+        {% else %}
+
+        <section class="content-panel empty-state">
+            <h3>Nenhum resultado encontrado</h3>
+            <p>Não existem preços disponíveis para os filtros selecionados.</p>
+        </section>
+
         {% endif %}
-      </span>
+
+        <!-- ESTATÍSTICAS -->
+        <section class="footer-stats">
+            <div>
+                <span>Registros nesta consulta</span>
+                <strong>
+                    {{ "{:,}".format(data.filtered_records).replace(",", ".") }}
+                </strong>
+            </div>
+
+            <div>
+                <span>Acessos ao dashboard</span>
+                <strong>
+                    {{ "{:,}".format(data.total_visits).replace(",", ".") }}
+                </strong>
+            </div>
+
+            <div>
+                <span>Tempo de execução</span>
+                <strong>{{ data.uptime_seconds }}s</strong>
+            </div>
+        </section>
+
+        <!-- RODAPÉ -->
+        <footer class="footer">
+            <p>
+                Fonte:
+                <a href="https://www.gov.br/anp/pt-br/centrais-de-conteudo/dados-abertos/serie-historica-de-precos-de-combustiveis"
+                   target="_blank" rel="noopener noreferrer">
+                    Agência Nacional do Petróleo (ANP)
+                </a>
+            </p>
+
+            <p>
+                Dados referentes a uma pesquisa amostral de revendas.
+                Os valores não representam todos os postos do Brasil.
+            </p>
+
+            <div class="footer-links">
+                <a href="/api/fuels">API de dados</a>
+                <span>·</span>
+                <a href="/healthz">Health check</a>
+            </div>
+
+            <small>Monitor de Combustíveis · Projeto acadêmico AV2</small>
+        </footer>
+
     </div>
-    {% endfor %}
-    <div class="card muted">
-      <span class="label">Acessos ao dashboard</span>
-      <span class="value">{{ data.total_visits }}</span>
-      <span class="meta">uptime: {{ data.uptime_seconds }}s</span>
-    </div>
-  </section>
 
-  <section class="chart-container">
-    <h2>Séries históricas (últimos {{ data.indicators[0].labels|length }} pontos)</h2>
-    <canvas id="indicatorsChart" height="90"></canvas>
-  </section>
+    <!-- GRÁFICO -->
+    {% if data.history %}
+    <script>
+        const historyData = {{ data.history | tojson }};
 
-  <footer>
-    <small>
-      Atualiza automaticamente a cada 60s · Fonte:
-      <a href="https://dadosabertos.bcb.gov.br/" target="_blank" rel="noopener">dadosabertos.bcb.gov.br</a>
-      · <a href="/api/indicators">/api/indicators</a> · <a href="/healthz">/healthz</a>
-    </small>
-  </footer>
+        const moneyFormatter = new Intl.NumberFormat("pt-BR", {
+            style: "currency",
+            currency: "BRL"
+        });
 
-  <script>
-    const indicators = {{ data.indicators | tojson }};
-    const colors = ["#4f46e5", "#16a34a", "#dc2626"];
+        document.querySelectorAll(".js-money").forEach(element => {
+            const value = Number(element.dataset.value);
 
-    const datasets = indicators.map((ind, i) => ({
-      label: ind.name + " (" + ind.unit + ")",
-      data: ind.values,
-      borderColor: colors[i % colors.length],
-      backgroundColor: colors[i % colors.length] + "26",
-      tension: 0.3,
-      yAxisID: i === 0 ? "y" : "y" + i,
-      fill: false
-    }));
+            element.textContent = Number.isFinite(value)
+                ? moneyFormatter.format(value)
+                : "—";
+        });
 
-    const ctx = document.getElementById('indicatorsChart');
-    new Chart(ctx, {
-      type: 'line',
-      data: {
-        labels: indicators[0] ? indicators[0].labels : [],
-        datasets: datasets
-      },
-      options: {
-        responsive: true,
-        interaction: { mode: 'index', intersect: false },
-        plugins: { legend: { display: true, position: 'bottom' } },
-        scales: { y: { beginAtZero: false } }
-      }
-    });
+        const labels = historyData.map(item => item.label);
+        const values = historyData.map(item => item.average_price);
 
-    setTimeout(() => location.reload(), 60000);
-  </script>
+        const chartContext = document
+            .getElementById("priceChart")
+            .getContext("2d");
+
+        new Chart(chartContext, {
+            type: "line",
+
+            data: {
+                labels: labels,
+
+                datasets: [{
+                    label: "{{ data.summary.product }}",
+                    data: values,
+                    borderColor: "#4ade80",
+                    backgroundColor: "rgba(74, 222, 128, 0.10)",
+                    borderWidth: 3,
+                    pointRadius: 3,
+                    pointHoverRadius: 6,
+                    tension: 0.35,
+                    fill: true
+                }]
+            },
+
+            options: {
+                responsive: true,
+                maintainAspectRatio: false,
+
+                interaction: {
+                    intersect: false,
+                    mode: "index"
+                },
+
+                plugins: {
+                    legend: {
+                        display: false
+                    },
+
+                    tooltip: {
+                        callbacks: {
+                            label: context =>
+                                moneyFormatter.format(context.parsed.y)
+                        }
+                    }
+                },
+
+                scales: {
+                    x: {
+                        grid: {
+                            display: false
+                        },
+                        ticks: {
+                            color: "#9ca3af"
+                        }
+                    },
+
+                    y: {
+                        beginAtZero: false,
+
+                        ticks: {
+                            color: "#9ca3af",
+                            callback: value =>
+                                moneyFormatter.format(value)
+                        },
+
+                        grid: {
+                            color: "rgba(148, 163, 184, 0.12)"
+                        }
+                    }
+                }
+            }
+        });
+
+    </script>
+    {% else %}
+    <script>
+        document.querySelectorAll(".js-money").forEach(element => {
+            const value = Number(element.dataset.value);
+
+            element.textContent = Number.isFinite(value)
+                ? new Intl.NumberFormat("pt-BR", {
+                    style: "currency",
+                    currency: "BRL"
+                }).format(value)
+                : "—";
+        });
+    </script>
+    {% endif %}
+
 </body>
 </html>
