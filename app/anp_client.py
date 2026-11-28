@@ -1,30 +1,24 @@
-
 """
 Cliente de dados abertos da ANP.
 
-Baixa os levantamentos das últimas quatro semanas,
-normaliza os campos e valida os preços coletados.
+Lê os arquivos CSV oficiais das últimas quatro semanas
+armazenados localmente em app/data/, normaliza os campos
+e valida os preços coletados.
 """
 
 import csv
 import io
-from collections import Counter
+from collections import Counter, defaultdict
 from datetime import datetime
 from decimal import Decimal, InvalidOperation
-
-import requests
-from requests.adapters import HTTPAdapter
-from urllib3.util.retry import Retry
+from pathlib import Path
 
 
 # ============================================================
 # CONFIGURAÇÕES
 # ============================================================
 
-BASE_URL = (
-    "https://www.gov.br/anp/pt-br/centrais-de-conteudo/"
-    "dados-abertos/arquivos/shpc/qus/"
-)
+DATA_DIR = Path(__file__).resolve().parent / "data"
 
 CSV_FILES = {
     "diesel_gnv": "ultimas-4-semanas-diesel-gnv.csv",
@@ -37,9 +31,11 @@ PRODUCT_LABELS = {
     "GASOLINA ADITIVADA": "Gasolina Aditivada",
     "ETANOL": "Etanol Hidratado",
     "ETANOL HIDRATADO": "Etanol Hidratado",
-    "DIESEL": "Diesel S-500",
-    "DIESEL S500": "Diesel S-500",
+    "DIESEL": "Diesel",
     "DIESEL S10": "Diesel S10",
+    "DIESEL S500": "Diesel S-500",
+    "DIESEL S-500": "Diesel S-500",
+    "DIESEL S-10": "Diesel S10",
     "GNV": "GNV",
 }
 
@@ -54,35 +50,26 @@ REQUIRED_COLUMNS = {
 
 
 # ============================================================
-# SESSÃO HTTP E TENTATIVAS AUTOMÁTICAS
+# LEITURA DOS ARQUIVOS LOCAIS
 # ============================================================
 
-retry_strategy = Retry(
-    total=5,
-    connect=5,
-    read=4,
-    status=5,
-    backoff_factor=2,
-    status_forcelist=[429, 500, 502, 503, 504],
-    allowed_methods=frozenset(["GET"]),
-    respect_retry_after_header=True,
-)
+def read_csv_file(filename: str) -> str:
+    """Lê um CSV armazenado em app/data/."""
 
-ANP_SESSION = requests.Session()
+    path = DATA_DIR / filename
 
-ANP_SESSION.mount(
-    "https://",
-    HTTPAdapter(max_retries=retry_strategy),
-)
+    if not path.is_file():
+        raise FileNotFoundError(
+            f"Arquivo não encontrado: {path}. "
+            "Verifique se o CSV está em app/data/."
+        )
 
-ANP_SESSION.headers.update({
-    "User-Agent": (
-        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
-        "AppleWebKit/537.36 Chrome/120.0 Safari/537.36"
-    ),
-    "Accept": "text/csv,application/octet-stream,*/*",
-    "Accept-Language": "pt-BR,pt;q=0.9,en;q=0.8",
-})
+    content = path.read_text(encoding="utf-8-sig")
+
+    if not content.strip():
+        raise ValueError(f"O arquivo está vazio: {filename}")
+
+    return content
 
 
 # ============================================================
@@ -91,10 +78,11 @@ ANP_SESSION.headers.update({
 
 def parse_price(value: str) -> Decimal:
     """Converte preço brasileiro, como 5,89, em Decimal('5.89')."""
+
     value = (value or "").strip()
 
     if not value:
-        raise ValueError("Preço vazio")
+        raise ValueError("Preço de venda vazio")
 
     # Formato brasileiro: ponto para milhar e vírgula decimal.
     if "," in value:
@@ -106,60 +94,20 @@ def parse_price(value: str) -> Decimal:
         raise ValueError(f"Preço inválido: {value}") from exc
 
     if not price.is_finite() or price <= 0:
-        raise ValueError(f"Preço fora do intervalo permitido: {value}")
+        raise ValueError(f"Preço inválido: {value}")
 
     return price
 
 
 def parse_date(value: str):
     """Converte datas no padrão ANP dd/mm/aaaa."""
+
     try:
-        return datetime.strptime(value.strip(), "%d/%m/%Y").date()
+        return datetime.strptime(
+            value.strip(), "%d/%m/%Y"
+        ).date()
     except (ValueError, AttributeError) as exc:
         raise ValueError(f"Data inválida: {value}") from exc
-
-
-# ============================================================
-# DOWNLOAD DOS CSVs
-# ============================================================
-
-def download_csv(filename: str) -> str:
-    """Baixa um CSV da ANP com tolerância a falhas temporárias."""
-    url = BASE_URL + filename
-
-    try:
-        print(f"Solicitando arquivo: {url}")
-
-        response = ANP_SESSION.get(
-            url,
-            timeout=(30, 180),
-        )
-
-        response.raise_for_status()
-
-        content = response.content.decode("utf-8-sig")
-
-        if not content.strip():
-            raise ValueError("A ANP retornou um arquivo vazio.")
-
-        if content.lstrip().lower().startswith(
-            ("<!doctype html", "<html")
-        ):
-            raise ValueError(
-                "A ANP retornou uma página HTML em vez de CSV."
-            )
-
-        print(
-            f"Download concluído: {filename} "
-            f"({len(response.content):,} bytes)"
-        )
-
-        return content
-
-    except requests.RequestException as exc:
-        raise RuntimeError(
-            f"Não foi possível baixar {filename} da ANP: {exc}"
-        ) from exc
 
 
 # ============================================================
@@ -169,13 +117,17 @@ def download_csv(filename: str) -> str:
 def parse_csv(content: str) -> list[dict]:
     """Lê o CSV e normaliza os registros válidos."""
 
-    reader = csv.DictReader(io.StringIO(content), delimiter=";")
+    reader = csv.DictReader(
+        io.StringIO(content),
+        delimiter=";"
+    )
 
     if not reader.fieldnames:
         raise ValueError("CSV sem cabeçalho")
 
     reader.fieldnames = [
-        name.strip() if name else "" for name in reader.fieldnames
+        name.strip() if name else ""
+        for name in reader.fieldnames
     ]
 
     missing = REQUIRED_COLUMNS - set(reader.fieldnames)
@@ -186,8 +138,11 @@ def parse_csv(content: str) -> list[dict]:
         )
 
     records = []
+    skipped_rows = 0
+    first_errors = []
 
     for line_number, row in enumerate(reader, start=2):
+
         row = {
             (key or "").strip(): (value or "").strip()
             for key, value in row.items()
@@ -198,51 +153,87 @@ def parse_csv(content: str) -> list[dict]:
             raw_product = row["Produto"].upper()
 
             product = PRODUCT_LABELS.get(
-                raw_product, raw_product.title()
+                raw_product,
+                raw_product.title()
             )
 
             if not product:
-                continue
+                raise ValueError("Produto vazio")
 
             price = parse_price(row["Valor de Venda"])
-            collection_date = parse_date(row["Data da Coleta"])
+            collection_date = parse_date(
+                row["Data da Coleta"]
+            )
+
+            state = row["Estado - Sigla"].upper()
+            city = row["Municipio"].upper()
+            unit = row["Unidade de Medida"]
+
+            if not state or not city or not unit:
+                raise ValueError(
+                    "Estado, município ou unidade ausente"
+                )
 
             records.append({
                 "region": row.get("Regiao - Sigla", ""),
-                "state": row["Estado - Sigla"].upper(),
-                "city": row["Municipio"].upper(),
+                "state": state,
+                "city": city,
                 "station": row.get("Revenda", ""),
                 "cnpj": row.get("CNPJ da Revenda", ""),
                 "product": product,
                 "original_product": raw_product,
                 "collection_date": collection_date,
                 "sale_price": price,
-                "unit": row["Unidade de Medida"],
+                "unit": unit,
                 "brand": row.get("Bandeira", ""),
             })
 
         except (ValueError, KeyError) as exc:
-            print(f"Linha {line_number} ignorada: {exc}")
+            skipped_rows += 1
+
+            if len(first_errors) < 5:
+                first_errors.append(
+                    f"Linha {line_number}: {exc}"
+                )
+
+    if skipped_rows:
+        print(f"Linhas ignoradas: {skipped_rows}")
+
+        for error in first_errors:
+            print(f"  - {error}")
 
     return records
 
 
 # ============================================================
-# BUSCA DOS DADOS
+# CARREGAMENTO DOS DADOS
 # ============================================================
 
 def fetch_latest_prices() -> list[dict]:
-    """Baixa e combina os dois arquivos de combustíveis."""
+    """
+    Lê e combina os dois CSVs locais da ANP.
+
+    Mantém o nome da função para facilitar a futura integração
+    com o restante da aplicação.
+    """
 
     all_records = []
 
     for source, filename in CSV_FILES.items():
-        print(f"\nBaixando {filename}...")
 
-        content = download_csv(filename)
+        print(f"\nLendo {filename}...")
+
+        content = read_csv_file(filename)
         records = parse_csv(content)
 
-        print(f"{source}: {len(records)} registros válidos")
+        if not records:
+            raise RuntimeError(
+                f"Nenhum registro válido em {filename}."
+            )
+
+        print(
+            f"{source}: {len(records)} registros válidos"
+        )
 
         all_records.extend(records)
 
@@ -255,27 +246,48 @@ def fetch_latest_prices() -> list[dict]:
 
 
 # ============================================================
-# VALIDAÇÃO E RESUMO
+# VALIDAÇÃO E ESTATÍSTICAS
 # ============================================================
 
 def validate_prices(records: list[dict]) -> dict:
-    """Gera um resumo para conferir a qualidade dos dados."""
+    """Gera resumo dos dados sem misturar unidades de medida."""
 
     if not records:
-        raise ValueError("Não existem registros para validar.")
+        raise ValueError(
+            "Não existem registros para validar."
+        )
 
     products = Counter()
     states = set()
     cities = set()
     dates = []
-    prices = []
+    prices_by_product = defaultdict(list)
 
     for record in records:
+
         products[record["product"]] += 1
         states.add(record["state"])
         cities.add((record["state"], record["city"]))
         dates.append(record["collection_date"])
-        prices.append(record["sale_price"])
+
+        # Não mistura R$/litro com R$/m³.
+        key = (record["product"], record["unit"])
+        prices_by_product[key].append(
+            record["sale_price"]
+        )
+
+    price_stats = {}
+
+    for (product, unit), prices in sorted(
+        prices_by_product.items()
+    ):
+
+        price_stats[f"{product} ({unit})"] = {
+            "count": len(prices),
+            "minimum": min(prices),
+            "maximum": max(prices),
+            "average": sum(prices) / len(prices),
+        }
 
     return {
         "total_records": len(records),
@@ -284,8 +296,7 @@ def validate_prices(records: list[dict]) -> dict:
         "cities": len(cities),
         "first_date": min(dates),
         "last_date": max(dates),
-        "minimum_price": min(prices),
-        "maximum_price": max(prices),
+        "price_stats": price_stats,
     }
 
 
@@ -300,17 +311,45 @@ if __name__ == "__main__":
 
     print("\n========== VALIDAÇÃO ANP ==========")
 
-    print(f"Total de registros: {summary['total_records']}")
-    print(f"Estados encontrados: {summary['states']}")
-    print(f"Municípios encontrados: {summary['cities']}")
+    print(
+        f"Total de registros: "
+        f"{summary['total_records']}"
+    )
+
+    print(
+        f"Estados encontrados: "
+        f"{summary['states']}"
+    )
+
+    print(
+        f"Municípios encontrados: "
+        f"{summary['cities']}"
+    )
 
     print(f"Primeira coleta: {summary['first_date']}")
     print(f"Última coleta: {summary['last_date']}")
 
-    print(f"Menor preço: R$ {summary['minimum_price']}")
-    print(f"Maior preço: R$ {summary['maximum_price']}")
-
     print("\nRegistros por combustível:")
 
-    for product, total in summary["products"].items():
+    for product, total in sorted(
+        summary["products"].items()
+    ):
         print(f"{product}: {total}")
+
+    print("\nEstatísticas por combustível e unidade:")
+
+    for label, stats in summary["price_stats"].items():
+
+        average = stats["average"].quantize(
+            Decimal("0.01")
+        )
+
+        print(
+            f"{label}: "
+            f"{stats['count']} registros | "
+            f"Mínimo: R$ {stats['minimum']} | "
+            f"Máximo: R$ {stats['maximum']} | "
+            f"Média: R$ {average}"
+        )
+
+    print("\nValidação concluída com sucesso!")
