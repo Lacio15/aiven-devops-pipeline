@@ -1,0 +1,55 @@
+
+name: Importar dados ANP para Aiven
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  import:
+    name: Importar preços de combustíveis
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    defaults:
+      run:
+        working-directory: app
+
+    env:
+      AIVEN_DB_URL: ${{ secrets.AIVEN_DB_URL }}
+      PYTHONUNBUFFERED: "1"
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Configurar Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Instalar dependências
+        run: |
+          python -m pip install --upgrade pip
+          pip install psycopg2-binary==2.9.9 requests==2.32.3
+
+      - name: Verificar configuração
+        run: |
+          if [ -z "$AIVEN_DB_URL" ]; then
+            echo "Erro: Secret AIVEN_DB_URL não configurado."
+            exit 1
+          fi
+          echo "Conexão configurada."
+
+      - name: Verificar sintaxe
+        run: |
+          python -m py_compile \
+            anp_client.py \
+            bcb_client.py \
+            fuel_repository.py \
+            import_anp.py
+
+      - name: Importar dados para PostgreSQL
+        run: python import_anp.py
